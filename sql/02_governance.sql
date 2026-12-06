@@ -1,0 +1,44 @@
+-- =====================================================================
+-- Text Insights Studio — OPTIONAL governance objects
+-- Run after 01_setup.sql.
+-- =====================================================================
+USE ROLE ACCOUNTADMIN;
+
+-- Retention: drop saved result tables older than N days (default 30).
+CREATE OR REPLACE PROCEDURE TIS_DB.RESULTS.PURGE_OLD_RESULTS(DAYS NUMBER)
+  RETURNS STRING
+  LANGUAGE SQL
+  EXECUTE AS OWNER
+AS
+$$
+DECLARE
+  n INTEGER DEFAULT 0;
+  c CURSOR FOR SELECT TABLE_NAME FROM TIS_DB.INFORMATION_SCHEMA.TABLES
+               WHERE TABLE_SCHEMA = 'RESULTS' AND CREATED < DATEADD(day, -1 * ?, CURRENT_TIMESTAMP());
+BEGIN
+  OPEN c USING (:DAYS);
+  FOR r IN c DO
+    EXECUTE IMMEDIATE 'DROP TABLE IF EXISTS TIS_DB.RESULTS."' || REPLACE(r.TABLE_NAME, '"', '') || '"';
+    n := n + 1;
+  END FOR;
+  RETURN n || ' table(s) dropped';
+END;
+$$;
+
+CREATE TASK IF NOT EXISTS TIS_DB.RESULTS.PURGE_OLD_RESULTS_TASK
+  WAREHOUSE = TIS_WH
+  SCHEDULE = 'USING CRON 0 3 * * * UTC'
+AS CALL TIS_DB.RESULTS.PURGE_OLD_RESULTS(30);
+ALTER TASK TIS_DB.RESULTS.PURGE_OLD_RESULTS_TASK RESUME;
+
+-- Usage monitoring for Cortex AI functions called by the app's user.
+-- (Requires access to SNOWFLAKE.ACCOUNT_USAGE; latency up to several hours.)
+-- SELECT * FROM SNOWFLAKE.ACCOUNT_USAGE.CORTEX_FUNCTIONS_USAGE_HISTORY
+-- WHERE START_TIME > DATEADD(day, -7, CURRENT_TIMESTAMP()) ORDER BY START_TIME DESC;
+
+-- Revoke / teardown
+-- ALTER USER TIS_SERVICE_USER REMOVE PROGRAMMATIC ACCESS TOKEN TIS_APP_TOKEN;
+-- DROP USER IF EXISTS TIS_SERVICE_USER;
+-- DROP DATABASE IF EXISTS TIS_DB;
+-- DROP WAREHOUSE IF EXISTS TIS_WH;
+-- DROP ROLE IF EXISTS TIS_APP_ROLE;
